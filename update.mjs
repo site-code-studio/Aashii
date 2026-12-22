@@ -25,11 +25,27 @@ function edit(name, pairs) {
   console.log('updated', file)
 }
 
+edit('index.html', [
+  ['<title>I missed you Aashi</title>', [
+    '<title>For Aashi</title>',
+    '<meta property="og:title" content="For Aashi" />',
+    '<meta property="og:description" content="I made you a flower." />',
+    '<meta name="robots" content="noindex" />',
+    '<meta name="theme-color" content="#050205" />',
+    '<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />',
+    '<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Cormorant+Garamond:wght@500;600&display=swap" />',
+  ].join('\n    ')],
+])
+
 edit('src/App.jsx', [
   ["import Experience from './components/Experience'",
-   "import Experience from './components/Experience'\nimport Controls from './components/Controls'\nimport Header from './components/Header'"],
+   "import Experience from './components/Experience'\nimport Controls from './components/Controls'\nimport Header from './components/Header'\nimport Intro from './components/Intro'"],
+  ['const [playId, setPlayId] = useState(0)',
+   'const [playId, setPlayId] = useState(0)\n  const [open, setOpen] = useState(false)'],
   ['<Canvas', '<><Canvas'],
-  ['</Canvas>', '</Canvas>{data && <><Header count={data.flower.count} /><Controls /></>}</>'],
+  ['{data && (', '{data && open && ('],
+  ['</Canvas>',
+   '</Canvas>\n      {data && open && <><Header flower={data.flower} onReplay={() => setPlayId((n) => n + 1)} /><Controls /></>}\n      <Intro ready={!!data} open={open} onOpen={() => setOpen(true)} /></>'],
 ])
 
 edit('src/components/Experience.jsx', [
@@ -40,6 +56,11 @@ edit('src/components/Experience.jsx', [
   ['return () => tl.kill()', 'skip.run = () => tl.progress(1)\n    return () => tl.kill()'],
   ['<EffectComposer multisampling={4}>',
    '<Magnifier flower={flower} uniforms={uniforms} />\n      <EffectComposer multisampling={4}>'],
+])
+
+edit('src/animations/growthTimeline.js', [
+  ['radius: 23, az: 206', 'radius: 26, az: 206'],
+  ['radius: 21, az: 236, el: 5, ty: 0.6', 'radius: 25, az: 236, el: 6, ty: 2'],
 ])
 
 edit('src/components/TypographyFlower.jsx', [
@@ -68,9 +89,9 @@ edit('src/components/CameraController.jsx', [
   ['camera.lookAt(target.current)',
    'camera.lookAt(target.current)\n    if (free && controls.current) {\n      controls.current.target.copy(target.current)\n      controls.current.update()\n    }'],
   ['}, [free])',
-   '}, [free])\n\n  useEffect(() => {\n    if (!free) zoom.left = 0\n    setLens(free ? { ready: true } : { ready: false, on: false })\n  }, [free])'],
+   '}, [free])\n\n  useEffect(() => {\n    zoom.left = 0\n    zoom.to = 0\n    setLens(free ? { ready: true } : { ready: false, on: false })\n  }, [free])'],
   ['autoRotate={free}', 'autoRotate={free && !on}\n      enableRotate={!on}'],
-  ['maxDistance={30}', 'maxDistance={60}'],
+  ['maxDistance={30}', 'maxDistance={75}'],
 ])
 
 /*
@@ -80,7 +101,7 @@ import { useSyncExternalStore } from 'react'
 let state = { ready: false, on: false, pick: null, others: [] }
 const subs = new Set()
 
-export const zoom = { left: 0 }
+export const zoom = { left: 0, to: 0 }
 export const skip = { run: null }
 export const LABEL = { Name: 'English', 'Name (Hindi)': 'Hindi' }
 
@@ -100,15 +121,19 @@ import * as THREE from 'three'
 import { zoom } from '../lens'
 
 const HEAD = new THREE.Vector3(0.05, 6.3, 0.12)
-const HOME = new THREE.Vector3(0, 0.6, 0)
+const HOME = new THREE.Vector3(0, 2, 0)
 
 // Smooth zoom. Zooming in also moves the view up to the bloom.
 export function glide(camera, controls, dt, dist) {
   if (!controls) return
   const offset = camera.position.clone().sub(controls.target)
   let len = offset.length()
+  if (zoom.to) {
+    if (len > zoom.to) zoom.left = Math.log(len / zoom.to)
+    zoom.to = 0
+  }
   if (Math.abs(zoom.left) > 1e-3) {
-    const s = zoom.left * Math.min(1, dt * 6)
+    const s = zoom.left * Math.min(1, dt * 5)
     zoom.left -= s
     len = THREE.MathUtils.clamp(len * Math.exp(-s), controls.minDistance, controls.maxDistance)
     camera.position.copy(controls.target).add(offset.setLength(len))
@@ -117,7 +142,7 @@ export function glide(camera, controls, dt, dist) {
   dist.current = len
   if (Math.abs(moved) < 1e-4) return
   const before = controls.target.clone()
-  controls.target.lerp(moved > 0 ? HEAD : HOME, Math.min(1, Math.abs(moved) * 1.5))
+  controls.target.lerp(moved > 0 ? HEAD : HOME, Math.min(1, Math.abs(moved) * 2.5))
   camera.position.add(controls.target.clone().sub(before))
 }
 === src/shaders/lensShaders.js ===
@@ -156,6 +181,8 @@ export const lensFragment = `
 uniform sampler2D uView;
 varying vec2 vUv;
 
+float sq(float x) { return x * x; }
+
 void over(inout vec3 col, inout float alpha, vec3 c, float m) {
   col = c * m + col * (1.0 - m);
   alpha = m + alpha * (1.0 - m);
@@ -181,14 +208,15 @@ void main() {
 
   float neck = bar(p - vec2(1.17, 0.0), vec2(0.1, 0.035), 0.02);
   float ns = clamp(p.y / 0.055, -1.0, 1.0);
-  vec3 steel = vec3(0.3, 0.31, 0.33) * (0.2 + 0.8 * sqrt(1.0 - ns * ns)) + 0.35 * exp(-pow((ns - 0.35) * 4.0, 2.0));
+  vec3 steel = vec3(0.3, 0.31, 0.33) * (0.2 + 0.8 * sqrt(max(0.0, 1.0 - ns * ns)));
+  steel += vec3(0.35) * exp(-sq((ns - 0.35) * 4.0));
   over(col, alpha, steel, 1.0 - smoothstep(-0.008, 0.008, neck));
 
   float grip = bar(p - vec2(1.71, 0.0), vec2(0.4, 0.02), 0.085);
   float gs = clamp(p.y / 0.105, -1.0, 1.0);
   float grain = 0.85 + 0.15 * sin(p.y * 160.0 + sin(p.x * 9.0) * 2.5);
-  vec3 wood = vec3(0.105, 0.04, 0.018) * grain * (0.15 + 0.85 * sqrt(1.0 - gs * gs));
-  wood += vec3(0.2, 0.17, 0.15) * exp(-pow((gs - 0.4) * 5.0, 2.0));
+  vec3 wood = vec3(0.105, 0.04, 0.018) * grain * (0.15 + 0.85 * sqrt(max(0.0, 1.0 - gs * gs)));
+  wood += vec3(0.2, 0.17, 0.15) * exp(-sq((gs - 0.4) * 5.0));
   over(col, alpha, wood, 1.0 - smoothstep(-0.008, 0.008, grip));
 
   // glass: slightly curved, darker at the edge
@@ -206,7 +234,7 @@ void main() {
   float body = sqrt(max(0.0, 1.0 - t * t));
   float around = pow(0.5 + 0.5 * cos(a * 2.0 - 1.5), 3.0);
   vec3 rim = vec3(0.34, 0.35, 0.37) * body * (0.22 + 0.9 * around);
-  rim += vec3(0.5) * exp(-pow((t + 0.25) * 4.0, 2.0)) * around;
+  rim += vec3(0.5) * exp(-sq((t + 0.25) * 4.0)) * around;
   over(col, alpha, rim, 1.0 - smoothstep(0.86, 1.0, abs(t)));
 
   gl_FragColor = vec4(col, alpha);
@@ -318,8 +346,9 @@ export default function Magnifier({ flower, uniforms }) {
         if (d > mid * mid) continue
         const i = (y * PICK + x) * 4
         const n = kit.pixels[i] + kit.pixels[i + 1] * 256 + kit.pixels[i + 2] * 65536
-        if (!n) continue
-        const name = label(flower.phrases[n - 1])
+        const ph = n ? flower.phrases[n - 1] : null
+        if (!ph) continue
+        const name = label(ph)
         area.set(name, (area.get(name) || 0) + 1)
         if (d < best) { best = d; id = n }
       }
@@ -376,18 +405,48 @@ export default function Magnifier({ flower, uniforms }) {
 
   return null
 }
+=== src/components/Intro.jsx ===
+import { useEffect, useState } from 'react'
+
+// The first screen. Change these words to your own.
+const TITLE = 'For Aashi'
+const LINE = 'I made you a flower. Look closely at the petals.'
+
+export default function Intro({ ready, open, onOpen }) {
+  const [gone, setGone] = useState(false)
+  useEffect(() => {
+    if (!open) return
+    const t = setTimeout(() => setGone(true), 1600)
+    return () => clearTimeout(t)
+  }, [open])
+  if (gone) return null
+  return (
+    <div className={open ? 'intro leaving' : 'intro'}>
+      <h1>{TITLE}</h1>
+      <p>{LINE}</p>
+      <button disabled={!ready || open} onClick={onOpen}>{ready ? 'Open it' : 'One moment'}</button>
+    </div>
+  )
+}
 === src/components/Header.jsx ===
+import { useMemo } from 'react'
 import languages from '../utils/languageData.json'
+import { useLens } from '../lens'
 
-const list = languages.filter((l) => !l.lang.startsWith('Name'))
+const isName = (l) => l.lang.startsWith('Name')
+const list = languages.filter((l) => !isName(l))
 
-export default function Header({ count }) {
+export default function Header({ flower, onReplay }) {
+  const { ready } = useLens()
+  const count = useMemo(() => flower.phrases.filter((p) => !isName(p)).length, [flower])
+  if (!ready) return null
   return (
     <header className="panel top">
       <h1>I missed you Aashi</h1>
-      <p>Written in {list.length} languages, {count.toLocaleString()} times</p>
+      <p>Written {count.toLocaleString()} times, in {list.length} languages</p>
+      <button className="link" onClick={onReplay}>Bloom again</button>
       <details>
-        <summary>See every translation</summary>
+        <summary className="link">Every translation</summary>
         <ul>
           {list.map((l) => (
             <li key={l.lang}><span>{l.lang}</span><bdi>{l.text}</bdi></li>
@@ -405,11 +464,21 @@ const MAX = 12
 
 export default function Controls() {
   const { ready, on, pick, others } = useLens()
-  const act = (f) => () => {
-    if (!ready && skip.run) skip.run()
-    f()
+
+  if (!ready) {
+    return (
+      <div className="panel tools">
+        <button className="quiet" onClick={() => skip.run && skip.run()}>Skip</button>
+      </div>
+    )
+  }
+
+  const toggle = () => {
+    if (!on) zoom.to = 14 // move in to reading distance
+    setLens({ on: !on })
   }
   const more = others.length - MAX
+
   return (
     <>
       {on && (
@@ -420,7 +489,7 @@ export default function Controls() {
               <div className="phrase" dir="auto">{pick.text}</div>
             </>
           ) : (
-            <div className="hint">Move the glass over the flower</div>
+            <div className="hint">Move the glass over the petals</div>
           )}
           {others.length > 0 && (
             <div className="others">
@@ -430,50 +499,79 @@ export default function Controls() {
         </div>
       )}
       <div className="panel tools">
-        <button onClick={act(() => { zoom.left += 0.4 })}>Zoom in</button>
-        <button onClick={act(() => { zoom.left -= 0.4 })}>Zoom out</button>
-        <button className={on ? 'active' : ''} aria-pressed={on} onClick={act(() => setLens({ on: !on }))}>
-          Magnifier
-        </button>
+        <button onClick={() => { zoom.left += 0.4 }}>Zoom in</button>
+        <button onClick={() => { zoom.left -= 0.4 }}>Zoom out</button>
+        <button className={on ? 'active' : ''} aria-pressed={on} onClick={toggle}>Magnifier</button>
       </div>
     </>
   )
 }
 === src/controls.css ===
+.intro {
+  position: fixed; inset: 0; z-index: 20; box-sizing: border-box; padding: 24px;
+  display: flex; flex-direction: column; align-items: center; justify-content: center;
+  background: #050205; color: #f8ecef; text-align: center;
+  font-family: "Cormorant Garamond", Georgia, serif; transition: opacity 1.5s ease;
+}
+.intro.leaving { opacity: 0; pointer-events: none; }
+.intro h1 { margin: 0; font-size: clamp(44px, 12vw, 72px); font-weight: 500; line-height: 1.1; }
+.intro p { margin: 14px 0 34px; max-width: 22em; font-size: 21px; line-height: 1.45; color: #d9c5cb; }
+.intro button {
+  min-height: 50px; padding: 0 32px; border-radius: 25px; border: 1px solid #c4738c;
+  background: transparent; color: #ffdbe5; font: inherit; font-size: 21px; cursor: pointer;
+}
+.intro button:hover:enabled { background: #4a1728; }
+.intro button:disabled { border-color: #4a3a40; color: #a8979d; cursor: default; }
+
 .panel {
   position: fixed; left: 50%; transform: translateX(-50%); z-index: 10; box-sizing: border-box;
-  font-family: system-ui, "Segoe UI", "Nirmala UI", sans-serif; color: #f3eef0; text-align: center;
+  font-family: system-ui, "Segoe UI", "Nirmala UI", sans-serif; color: #f8ecef; text-align: center;
 }
-.top { top: 16px; width: min(92vw, 460px); }
-.top h1 { margin: 0; font-size: 24px; font-weight: 600; }
-.top p { margin: 4px 0 6px; font-size: 15px; color: #cfc4c9; }
-.top summary { display: inline-block; padding: 6px 10px; font-size: 14px; color: #f3a9c0; cursor: pointer; }
+.top { top: 18px; width: min(92vw, 480px); animation: appear 1.8s ease; }
+.top h1 {
+  margin: 0; font-family: "Cormorant Garamond", Georgia, serif;
+  font-size: clamp(30px, 8vw, 42px); font-weight: 600; line-height: 1.1;
+}
+.top p { margin: 6px 0 4px; font-size: 15px; color: #d9c5cb; }
+.link {
+  display: inline-block; padding: 9px 10px; border: 0; background: none;
+  color: #f3a9c0; font: inherit; font-size: 15px; cursor: pointer;
+}
+.link:hover { color: #fff; }
+.top details { display: inline; }
 .top ul {
-  margin: 6px 0 0; padding: 6px 16px; list-style: none; max-height: 55vh; overflow-y: auto;
-  background: rgba(14, 10, 12, 0.94); border: 1px solid #3a2f34; border-radius: 12px;
+  margin: 6px 0 0; padding: 6px 18px; list-style: none; max-height: 55vh; overflow-y: auto;
+  background: rgba(16, 8, 12, 0.95); border: 1px solid #43303a; border-radius: 14px;
 }
-.top li {
-  display: flex; justify-content: space-between; gap: 16px; padding: 8px 0; font-size: 15px; text-align: left;
-}
-.top li + li { border-top: 1px solid #2a2226; }
-.top li span { color: #b3a7ac; }
+.top li { display: flex; justify-content: space-between; gap: 16px; padding: 9px 0; font-size: 16px; }
+.top li + li { border-top: 1px solid #2b1f25; }
+.top li span { color: #b9a4ab; text-align: left; }
 .top li bdi { text-align: right; }
+
 .tools { bottom: max(18px, env(safe-area-inset-bottom)); display: flex; gap: 8px; }
 .tools button {
-  min-height: 44px; padding: 0 16px; border-radius: 10px; border: 1px solid #4a3e43;
-  background: rgba(20, 15, 17, 0.9); color: #f3eef0; font: inherit; font-size: 15px;
+  min-height: 46px; padding: 0 17px; border-radius: 23px; border: 1px solid #5c404c;
+  background: rgba(20, 9, 14, 0.88); color: #f8ecef; font: inherit; font-size: 15px;
   white-space: nowrap; cursor: pointer;
 }
-.tools button:hover { background: #30262a; }
-.tools button:focus-visible, .top summary:focus-visible { outline: 2px solid #fff; outline-offset: 2px; }
-.tools button.active { background: #f3eef0; border-color: #f3eef0; color: #1a1215; }
+.tools button:hover { background: #3a1a27; }
+.tools button.quiet { border-color: transparent; background: none; color: #b9a4ab; }
+.tools button.active { background: #f7d3dd; border-color: #f7d3dd; color: #3a0f1f; }
+button:focus-visible, summary:focus-visible { outline: 2px solid #fff; outline-offset: 2px; }
+
 .card {
-  bottom: 78px; width: max-content; max-width: min(92vw, 520px); padding: 12px 20px;
-  border: 1px solid #3a2f34; border-radius: 12px; background: rgba(14, 10, 12, 0.92); pointer-events: none;
+  bottom: 80px; width: max-content; max-width: min(92vw, 520px); padding: 13px 22px;
+  border: 1px solid #43303a; border-radius: 16px; background: rgba(16, 8, 12, 0.93); pointer-events: none;
 }
 .lang { font-size: 15px; color: #f3a9c0; }
-.phrase { font-size: 23px; line-height: 1.5; }
-.hint { font-size: 15px; }
-.others { margin-top: 6px; font-size: 14px; line-height: 1.45; color: #cfc4c9; }
+.phrase { font-size: 24px; line-height: 1.5; }
+.hint { font-size: 16px; }
+.others { margin-top: 6px; font-size: 14px; line-height: 1.45; color: #cdb8bf; }
+
+@keyframes appear { from { opacity: 0; } }
+@media (prefers-reduced-motion: reduce) {
+  .top { animation: none; }
+  .intro { transition: none; }
+}
 === END ===
 */
