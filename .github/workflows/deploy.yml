@@ -22,7 +22,7 @@ jobs:
         with:
           node-version: 22
       - name: Create the project
-        run: node make-flower.mjs && node add-magnifier.mjs && node add-fantasy.mjs
+        run: node make-flower.mjs && node add-magnifier.mjs
       - name: Build the page
         working-directory: missed-you-aashi
         run: |
